@@ -26,10 +26,13 @@ from datetime import datetime, timezone
 from common.params import STABLECOINS
 from ingest.funding.hubs import KNOWN_HUBS, hub_info, ignore_reason
 from ingest.funding.relay import by_deposit_tx, by_fill_tx
-from ingest.funding.transfers import get_transfers
+from ingest.funding.transfers import BudgetExceeded, HistoryTooLarge, get_transfers, get_window
 
 MAX_HOPS = 2
 MAX_FUNDERS_PER_PARENT = 5  # On hop 2, keep the largest funders to protect our API quota
+MAX_EDGES_PER_WALLET = 20   # In each direction: enough to map a wallet, and a cap on hub checks
+MAX_PARENTS = 5             # Funders we follow one step further, largest first
+EXPLAINED_SHARE = 0.9       # Stop following funders once they cover 90% of the money
 AMOUNT_TOLERANCE = 0.01     # A Relay request must match the on-chain amount within 1%
 
 # Money from these is not funding: it's the wallet's own trades and payouts
@@ -57,16 +60,27 @@ def _edge(src: str, dst: str, kind: str, transfer: dict, via: str) -> dict:
     }
 
 
-def _history(address: str, chain: str, warnings: list) -> list[dict]:
+def _history(address: str, chain: str, warnings: list, direction: str,
+             from_ts: int = 0, to_ts: int | None = None) -> list[dict]:
     """Transfers of an address, or [] if we can't read this chain.
 
     WHY warn instead of crash: one unavailable chain shouldn't lose everything
     we learned on the others, but the gap must stay visible.
+
+    WHY BudgetExceeded goes through: the trace is incomplete and must be
+    retried next month, not saved as if the wallet had no funders.
     """
     if chain not in STABLECOINS:  # Solana and others: the trail ends here for now
         return []
     try:
-        return get_transfers(address, chain)
+        try:
+            return get_transfers(address, chain)
+        except HistoryTooLarge:
+            warnings.append(f"{address} has a very large {chain} history: "
+                            f"read only the 1,000 '{direction}' transfers closest to the bet")
+            return get_window(address, chain, direction, from_ts, to_ts)
+    except BudgetExceeded:
+        raise
     except RuntimeError:
         warnings.append(f"Could not read {chain} history of {address}")
         return []
@@ -78,6 +92,8 @@ def _hub(address: str, chain: str, warnings: list) -> dict | None:
         return None
     try:
         return hub_info(address, chain)
+    except BudgetExceeded:
+        raise
     except RuntimeError:
         warnings.append(f"Could not check whether {address} is a hub on {chain}")
         return None
@@ -129,19 +145,21 @@ def _funders_of(address: str, chain: str, until_ts: int, hop: int, warnings: lis
 
     WHY `until_ts`: money received after the last bet can't have funded it.
     """
-    history = _history(address, chain, warnings)
+    history = _history(address, chain, warnings, "in", to_ts=until_ts)
     contacts = _contacts(history, address)
     inbound = [t for t in history
                if t["direction"] == "in" and t["ts"] <= until_ts and not ignore_reason(t, address, contacts)]
 
-    if hop > 1:
-        inbound.sort(key=lambda t: t["amount"], reverse=True)
+    inbound.sort(key=lambda t: t["amount"], reverse=True)  # If we must stop, we keep the largest
+    max_edges = MAX_EDGES_PER_WALLET if hop == 1 else MAX_FUNDERS_PER_PARENT
     direct_kind = "direct" if hop == 1 else "parent"
     relay_kind = "relay_in" if hop == 1 else "parent"
 
     edges, parents = [], []
     for transfer in inbound:
-        if hop > 1 and len(edges) >= MAX_FUNDERS_PER_PARENT:
+        if len(edges) >= max_edges:
+            if hop == 1:
+                warnings.append(f"{address} has more funders than shown: kept the {max_edges} largest")
             break
 
         sender = transfer["src"]
@@ -151,7 +169,7 @@ def _funders_of(address: str, chain: str, until_ts: int, hop: int, warnings: lis
 
         if not hub:  # A normal wallet: a real funder we can trace further
             edges.append(_edge(sender, address, direct_kind, transfer, "direct"))
-            parents.append((sender, chain, transfer["ts"]))
+            parents.append((sender, chain, transfer["ts"], transfer["amount"]))
             continue
 
         request = _find_delivery(transfer, address, warnings)
@@ -160,7 +178,7 @@ def _funders_of(address: str, chain: str, until_ts: int, hop: int, warnings: lis
             if request["user"] != address:  # Someone bridging to themselves isn't a new funder
                 via = f"relay:{origin}:{request['id']}"
                 edges.append(_edge(request["user"], address, relay_kind, transfer, via))
-            parents.append((request["user"], origin, request["deposit_ts"] or transfer["ts"]))
+            parents.append((request["user"], origin, request["deposit_ts"] or transfer["ts"], transfer["amount"]))
         elif hub["category"] == "relay":
             edges.append(_edge(sender, address, direct_kind, transfer, "relay:unresolved"))
         else:  # Kept visible so we can later measure funding that doesn't use Relay
@@ -175,13 +193,18 @@ def _cashouts_of(wallet: str, chain: str, first_buy_ts: int, warnings: list) -> 
     WHY: two wallets cashing out to the same address is a strong sign that
     the same person controls both.
     """
-    history = _history(wallet, chain, warnings)
+    history = _history(wallet, chain, warnings, "out", from_ts=first_buy_ts)
     contacts = _contacts(history, wallet)
     outbound = [t for t in history
                 if t["direction"] == "out" and t["ts"] >= first_buy_ts and not ignore_reason(t, wallet, contacts)]
+    outbound.sort(key=lambda t: t["amount"], reverse=True)  # If we must stop, we keep the largest
 
     edges = []
     for transfer in outbound:
+        if len(edges) >= MAX_EDGES_PER_WALLET:
+            warnings.append(f"{wallet} has more cash-outs than shown: kept the {MAX_EDGES_PER_WALLET} largest")
+            break
+
         receiver = transfer["dst"]
         hub = _hub(receiver, chain, warnings)
         if hub and hub["category"] in SKIPPED_CATEGORIES:
@@ -204,6 +227,24 @@ def _cashouts_of(wallet: str, chain: str, first_buy_ts: int, warnings: list) -> 
     return edges
 
 
+def _largest_funders(money: dict, warnings: list) -> list[tuple]:
+    """Which funders to follow next: the biggest first, until most of the money is covered.
+
+    WHY: a funder who sent 90% of the money is worth a trace. One who sent 1%
+    costs the same API calls and tells us little.
+    """
+    total = sum(money.values())
+    chosen, covered = [], 0.0
+    for key, amount in sorted(money.items(), key=lambda item: (-item[1], item[0])):
+        if len(chosen) == MAX_PARENTS or covered >= total * EXPLAINED_SHARE:
+            break
+        covered += amount
+        address, chain = key
+        if not _hub(address, chain, warnings):
+            chosen.append(key)
+    return chosen
+
+
 def resolve_wallet(wallet: str, first_buy_ts: int = 0, last_buy_ts: int | None = None,
                    chain: str = "polygon", max_hops: int = MAX_HOPS) -> dict:
     """Funding edges of one wallet: who paid it, who paid them, and where it cashed out.
@@ -220,7 +261,7 @@ def resolve_wallet(wallet: str, first_buy_ts: int = 0, last_buy_ts: int | None =
     visited = set()
 
     for hop in range(1, max_hops + 1):
-        next_visit = {}
+        next_visit, money = {}, {}
         for (address, on_chain), until_ts in to_visit.items():
             visited.add((address, on_chain))
             new_edges, parents = _funders_of(address, on_chain, until_ts, hop, warnings)
@@ -228,11 +269,12 @@ def resolve_wallet(wallet: str, first_buy_ts: int = 0, last_buy_ts: int | None =
 
             if hop == max_hops:  # These parents won't be traced, so don't pay to check them
                 continue
-            for parent, parent_chain, ts in parents:
+            for parent, parent_chain, ts, amount in parents:
                 key = (parent, parent_chain)
-                if key not in visited and not _hub(parent, parent_chain, warnings):
+                if key not in visited:
                     next_visit[key] = max(ts, next_visit.get(key, 0))
-        to_visit = next_visit
+                    money[key] = money.get(key, 0) + amount
+        to_visit = {key: next_visit[key] for key in _largest_funders(money, warnings)}
 
     edges += _cashouts_of(wallet, chain, first_buy_ts, warnings)
     return {"wallet": wallet, "edges": edges, "warnings": list(dict.fromkeys(warnings))}

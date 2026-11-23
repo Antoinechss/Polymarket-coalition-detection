@@ -34,6 +34,8 @@ DEBUG = False
 
 for msg in consumer:
     row = msg.value
+    if row["net_shares"] <= 0:     # Wallet exited: no open bet to score
+        continue
     key = (row["token_id"], row["maker"])
     x = to_features(row)
 

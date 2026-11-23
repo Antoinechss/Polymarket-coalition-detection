@@ -29,14 +29,14 @@ FILL_SCHEMA = StructType([
 ])
 
 
-def read_fills(spark: SparkSession) -> DataFrame:
-    """Streaming DataFrame of parsed, deduplicated fills from the polygon-orders topic"""
+def read_fills(spark: SparkSession, topic: str = "polygon-orders") -> DataFrame:
+    """Streaming DataFrame of parsed, deduplicated fills from a Kafka topic"""
 
     # --- Build raw streaming dataframe from Kafka topic read
     raw = (spark.readStream
            .format("kafka")
            .option("kafka.bootstrap.servers", "localhost:9092")     # Link dedicated port
-           .option("subscribe", "polygon-orders")                   # Subscribe to the topic
+           .option("subscribe", topic)                              # Subscribe to the topic
            .option("startingOffsets", "earliest")                   # Replay what is already in the topic
            .load()
            )
