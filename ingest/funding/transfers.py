@@ -16,6 +16,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
+
 from common.params import CHAIN_URLS, STABLECOINS
 from common.rpc import rpc
 
@@ -26,17 +28,24 @@ PAGE_SIZE = hex(1000) # Alchemy's maximum page size
 MAX_RETRIES = 5
 
 
-def _call(method: str, params: list, chain: str):
-    """rpc() on the right chain, waiting and retrying when Alchemy says we go too fast (429)."""
+def chain_rpc(method: str, params: list, chain: str):
+    """rpc() on the right chain, retrying rate limits (429) and network errors.
+
+    WHY `from None`: network errors include the request URL, and our Alchemy
+    key is part of that URL, so the original error must never reach the logs.
+    """
     for attempt in range(MAX_RETRIES):
         try:
-            return rpc(method, params, url=CHAIN_URLS[chain])
+            return rpc(method, params, url=CHAIN_URLS[chain], timeout=30)
+        except requests.RequestException:
+            if attempt == MAX_RETRIES - 1:
+                raise RuntimeError(f"{chain} RPC unreachable after {MAX_RETRIES} tries") from None
         except RuntimeError as e:
             error = e.args[0]
             is_rate_limit = isinstance(error, dict) and error.get("code") == 429
             if not is_rate_limit or attempt == MAX_RETRIES - 1:
                 raise
-            time.sleep(2 ** attempt)
+        time.sleep(2 ** attempt)
 
 
 def _clean(raw: dict, chain: str) -> dict:
@@ -85,7 +94,7 @@ def _fetch(chain: str, address: str, direction: str, from_block: int, to_block: 
 
     rows = []
     while True:
-        result = _call("alchemy_getAssetTransfers", [query], chain)
+        result = chain_rpc("alchemy_getAssetTransfers", [query], chain)
         rows += [_clean(t, chain) for t in result["transfers"]]
         page_key = result.get("pageKey")
         if not page_key:
@@ -114,7 +123,7 @@ def get_transfers(address: str, chain: str = "polygon", refresh: bool = False) -
     cache = _load_cache(path)
 
     if refresh or time.time() - cache["fetched_at"] > CACHE_MAX_AGE:
-        head = int(_call("eth_blockNumber", [], chain), 16) - SAFETY_GAP
+        head = int(chain_rpc("eth_blockNumber", [], chain), 16) - SAFETY_GAP
         from_block = cache["to_block"] + 1
 
         if from_block <= head:
