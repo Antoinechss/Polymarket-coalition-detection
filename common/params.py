@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 ENDPOINT_URL = os.environ["ENDPOINT_URL"]
+RELAY_API_KEY = os.environ.get("RELAY_API_KEY")  # Only the funding graph needs it
 
 EXCHANGES = ["0xE111180000d2663C0091e4f400237545B87B996B", # CTF 
              "0xe2222d279d744050d28e00520010520000310F59", # Neg Risk 
