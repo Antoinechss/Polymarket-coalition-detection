@@ -19,6 +19,7 @@ ORDER_FILLED_HASH = "0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2e
 CHAIN_URLS = {
     "polygon": ENDPOINT_URL,
     "arbitrum": ENDPOINT_URL.replace("polygon-mainnet", "arb-mainnet"),
+    "base": ENDPOINT_URL.replace("polygon-mainnet", "base-mainnet"),
 }
 
 # Stablecoins people use to fund a Polymarket wallet, per chain (lowercase)
@@ -30,5 +31,8 @@ STABLECOINS = {
     ],
     "arbitrum": [
         "0xaf88d065e77c8cc2239327c5edb3a432268e5831",  # native USDC
+    ],
+    "base": [
+        "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # native USDC
     ],
 }

@@ -30,7 +30,7 @@ MAX_PAGES = 20                   # At most 2,000 requests for one lookup
 MIN_SECONDS_BETWEEN_CALLS = 0.35 # About 170 calls/min, under Relay's default 200/min
 MAX_RETRIES = 5
 
-CHAIN_NAMES = {137: "Polygon", 8453: "Base", 42161: "Arbitrum", 792703809: "Solana"}
+CHAIN_NAMES = {1: "Ethereum", 137: "Polygon", 8453: "Base", 42161: "Arbitrum", 792703809: "Solana"}
 
 _last_call = 0.0
 
