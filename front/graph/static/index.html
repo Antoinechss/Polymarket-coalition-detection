@@ -36,6 +36,16 @@
       <p class="hint">Sphere size shows the money bet on this outcome. Hover for details. Click an address or a flow to open it in the block explorer.</p>
 
       <section>
+        <h2>Linked groups</h2>
+        <p class="hint">Wallets connected by money without going through a known service. Something to check, not proof. A very large group usually means an unlabeled service sits in the middle.</p>
+        <table class="shared">
+          <thead><tr><th scope="col">Group</th><th scope="col">Wallets</th><th scope="col">Total bet</th></tr></thead>
+          <tbody id="groups"></tbody>
+        </table>
+        <button id="show-all" class="plain" type="button" hidden>Show every address again</button>
+      </section>
+
+      <section>
         <h2>Shared addresses</h2>
         <p class="hint">Linked to 2 or more mapped wallets. Something to check, not proof.</p>
         <table class="shared">

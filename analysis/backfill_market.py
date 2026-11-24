@@ -5,9 +5,10 @@ and the anomaly model. Here the same code writes straight to the funding databas
 
 WHY it's safe to stop: wallets already traced are skipped on the next run.
 
-Run:  python -m analysis.backfill_market
+Run:  python -m analysis.backfill_market [MAX_UNITS_THIS_RUN]
 """
 
+import sys
 import time
 
 import pandas as pd
@@ -78,4 +79,4 @@ def backfill(path: str = AXIOM_TRADES, until_ts: int = AXIOM_REVEAL, max_units: 
 
 
 if __name__ == "__main__":
-    backfill()
+    backfill(max_units=int(sys.argv[1]) if len(sys.argv) > 1 else MAX_UNITS)

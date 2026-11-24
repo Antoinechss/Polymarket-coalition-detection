@@ -95,6 +95,36 @@ def test_edge_saved_before_a_service_was_known_shows_it_as_a_service():
     assert graph["shared"] == []
 
 
+def groups_of(graph):
+    return [sorted(g["wallets"]) for g in graph["groups"]]
+
+
+def test_wallets_with_a_shared_funder_form_a_group():
+    graph = build_graph([wallet(A), wallet(B)], [edge(FUNDER, A, A), edge(FUNDER, B, B, tx="0x2")])
+    assert groups_of(graph) == [[A, B]]
+    assert by_id(graph)[FUNDER]["group"] == min(A, B)
+
+
+def test_common_funder_of_funders_links_wallets():
+    p1, p2 = "0x" + "1" * 40, "0x" + "2" * 40
+    edges = [edge(p1, A, A), edge(GRANDPARENT, p1, A, kind="parent", tx="0x2"),
+             edge(p2, B, B, tx="0x3"), edge(GRANDPARENT, p2, B, kind="parent", tx="0x4")]
+    assert groups_of(build_graph([wallet(A), wallet(B)], edges)) == [[A, B]]
+
+
+def test_wallet_paying_another_wallet_links_them():
+    assert groups_of(build_graph([wallet(A), wallet(B)], [edge(A, B, B)])) == [[A, B]]
+
+
+def test_wallets_linked_only_through_a_service_are_not_a_group():
+    edges = [edge(SOLVER, A, A, via="relay:unresolved"), edge(SOLVER, B, B, via="relay:unresolved", tx="0x2")]
+    assert build_graph([wallet(A), wallet(B)], edges)["groups"] == []
+
+
+def test_one_wallet_with_its_funders_is_not_a_group():
+    assert build_graph([wallet(A)], [edge(FUNDER, A, A), edge(GRANDPARENT, FUNDER, A, kind="parent")])["groups"] == []
+
+
 def test_nothing_is_flagged_until_the_detector_exists():
     graph = build_graph([wallet(A)], [edge(FUNDER, A, A)])
     assert not any(n["flagged"] for n in graph["nodes"])

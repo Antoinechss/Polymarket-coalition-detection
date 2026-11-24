@@ -8,9 +8,13 @@ contain the funder's own funding. Summing both would double the money.
 
 WHY "shared" is a fact and not a verdict: it only says an address is linked to
 2+ mapped wallets. Judging what is suspicious is the flag detector's job.
+
+WHY linked groups: two wallets can be connected without sharing a direct
+funder, for example through a common funder's funder. A group gathers every
+wallet that money connects, so the coalition is visible as one unit.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from urllib.parse import quote
 
 from ingest.funding.hubs import KNOWN_HUBS
@@ -70,13 +74,57 @@ def _hub_label(edge: dict, address: str) -> str:
     return "Relay (no matching request)"
 
 
+def _linked_groups(nodes: dict, links: list[dict]) -> list[dict]:
+    """Wallets connected by money, through people only (never through a service).
+
+    WHY skip services: thousands of unrelated people use the same exchange, so
+    going through one would merge everybody into a single fake group.
+
+    Each group's key is its smallest wallet address, so it stays the same when
+    new data arrives, even if its number in the list changes.
+    """
+    parent = {}
+
+    def root(address: str) -> str:
+        parent.setdefault(address, address)
+        while parent[address] != address:
+            parent[address] = parent[parent[address]]
+            address = parent[address]
+        return address
+
+    for link in links:
+        if not link["hub"]:
+            parent[root(link["source"])] = root(link["target"])
+
+    members = defaultdict(list)
+    for address in parent:
+        members[root(address)].append(address)
+
+    groups = []
+    for addresses in members.values():
+        bettors = [a for a in addresses if nodes[a]["role"] == "wallet"]
+        if len(bettors) < 2:
+            continue
+        key = min(bettors)
+        for address in addresses:
+            nodes[address]["group"] = key
+        bettors.sort(key=lambda a: -nodes[a]["buy_usdc"])
+        groups.append({"key": key, "wallets": bettors, "addresses": len(addresses),
+                       "buy_usdc": sum(nodes[a]["buy_usdc"] for a in bettors)})
+
+    groups.sort(key=lambda g: (-len(g["wallets"]), -g["buy_usdc"], g["key"]))
+    for number, group in enumerate(groups, start=1):
+        group["number"] = number
+    return groups
+
+
 def build_graph(wallets: list[dict], edges: list[dict]) -> dict:
     """Nodes, links, summary counts and the shared-address table for one market outcome."""
     nodes = {}
 
     def node(address: str, chain: str) -> dict:
         return nodes.setdefault(address, {"id": address, "role": "funder", "chain": chain, "label": None,
-                                          "buy_usdc": 0.0, "traced": True, "partial": False,
+                                          "buy_usdc": 0.0, "traced": True, "partial": False, "group": None,
                                           "funds": set(), "cashouts": set(), "flagged": False})
 
     for wallet in wallets:
@@ -132,6 +180,10 @@ def build_graph(wallets: list[dict], edges: list[dict]) -> dict:
         n["sent_usd"], n["received_usd"] = sent[n["id"]], received[n["id"]]
         n["url"] = explorer_url(ADDRESS_PAGES, n["chain"], n["id"])
 
+    groups = _linked_groups(nodes, list(links.values()))
+    for link in links.values():
+        link["group"] = None if link["hub"] else nodes[link["source"]]["group"]
+
     shared = sorted((n for n in nodes.values() if n["shared"]),
                     key=lambda n: (-max(n["funds"], n["cashouts"]), -n["sent_usd"] - n["received_usd"], n["id"]))
     market = [n for n in nodes.values() if n["role"] == "wallet"]
@@ -145,9 +197,11 @@ def build_graph(wallets: list[dict], edges: list[dict]) -> dict:
             "traced": len(traced),
             "partial": sum(n["partial"] for n in market),
             "shared": len(shared),
+            "groups": len(groups),
             "hubs": sum(n["role"] == "hub" for n in nodes.values()),
             "links": sum(not link["hub"] for link in links.values()),
         },
+        "groups": groups,
         "shared": [{"id": n["id"], "role": n["role"], "funds": n["funds"], "cashouts": n["cashouts"],
                     "url": n["url"]} for n in shared],
     }

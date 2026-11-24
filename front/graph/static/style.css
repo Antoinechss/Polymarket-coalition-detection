@@ -9,6 +9,7 @@
   --hairline: #e1e0d9;
   --ring: rgba(11, 11, 11, 0.10);
   --tooltip-bg: #ffffff;
+  --dimmed: #e1e0d9;   /* Everything outside the selected group */
 
   --node-wallet: #2a78d6;
   --node-shared: #eb6834;
@@ -31,6 +32,7 @@
     --hairline: #2c2c2a;
     --ring: rgba(255, 255, 255, 0.10);
     --tooltip-bg: #262624;
+    --dimmed: #383835;
     --node-wallet: #3987e5;
     --node-shared: #d95926;
     --node-funder: #199e70;
@@ -49,6 +51,7 @@
   --hairline: #2c2c2a;
   --ring: rgba(255, 255, 255, 0.10);
   --tooltip-bg: #262624;
+  --dimmed: #383835;
   --node-wallet: #3987e5;
   --node-shared: #d95926;
   --node-funder: #199e70;
@@ -155,6 +158,19 @@ section .hint { margin: 0 0 8px; }
 }
 
 .shared .empty { color: var(--muted); }
+
+.shared button[aria-pressed="true"] { font-weight: 700; text-decoration-color: currentColor; }
+
+.plain {
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 4px 10px;
+  margin-top: 8px;
+  cursor: pointer;
+}
 
 .graph { flex: 1; min-width: 0; position: relative; background: var(--surface); }
 

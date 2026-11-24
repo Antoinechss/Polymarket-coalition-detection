@@ -23,6 +23,8 @@ const state = {
   kinds: new Set(LINK_KINDS.map((k) => k.kind)),
   positions: new Map(), // Keeps nodes where they are when new data arrives
   fitPending: true,     // Frame the whole graph once, after a market is first drawn
+  selectedGroup: null,  // Key of the linked group being highlighted
+  groupNumbers: new Map(),
 };
 
 const el = document.getElementById("graph");
@@ -38,7 +40,10 @@ const short = (address) => (address.length > 14 ? `${address.slice(0, 6)}…${ad
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+const outsideSelection = (item) => state.selectedGroup !== null && item.group !== state.selectedGroup;
+
 function nodeToken(node) {
+  if (outsideSelection(node)) return "--dimmed";
   if (node.role === "hub") return "--node-hub";
   if (node.shared) return "--node-shared";
   return node.role === "wallet" ? "--node-wallet" : "--node-funder";
@@ -57,6 +62,7 @@ function nodeTooltip(node) {
     if (!node.traced) rows.push("Funding not traced yet");
     if (node.partial) rows.push("Very large history: only the transfers closest to the bet were read");
   }
+  if (node.group) rows.push(`Linked group #${state.groupNumbers.get(node.group)}`);
   if (node.label) rows.push(escapeHtml(node.label));
   if (node.funds) rows.push(`Funded ${node.funds} mapped wallet(s), directly or one step away`);
   if (node.cashouts) rows.push(`Received cash-outs from ${node.cashouts} mapped wallet(s)`);
@@ -87,7 +93,7 @@ const Graph = ForceGraph3D()(el)
   .nodeColor((n) => color(nodeToken(n)))
   .nodeOpacity(0.9)
   .nodeLabel(nodeTooltip)
-  .linkColor((l) => color(LINK_KINDS.find((k) => k.kind === l.kind).token))
+  .linkColor((l) => color(outsideSelection(l) ? "--dimmed" : LINK_KINDS.find((k) => k.kind === l.kind).token))
   .linkWidth((l) => Math.min(2.5, Math.max(0.3, Math.log10(l.amount_usd + 1) / 2)))
   .linkOpacity(0.6)
   .linkDirectionalArrowLength(3)
@@ -107,10 +113,14 @@ const Graph = ForceGraph3D()(el)
   .cooldownTime(6000)
   .showNavInfo(false);
 
+function refreshColors() {
+  Graph.nodeColor(Graph.nodeColor()); // Re-reads the CSS colors and the selection
+  Graph.linkColor(Graph.linkColor());
+}
+
 function applyTheme() {
   Graph.backgroundColor(color("--surface"));
-  Graph.nodeColor(Graph.nodeColor()); // Re-reads the CSS colors
-  Graph.linkColor(Graph.linkColor());
+  refreshColors();
   renderLegends();
 }
 
@@ -135,6 +145,9 @@ function render() {
   const data = state.data;
   if (!data) return;
 
+  state.groupNumbers = new Map(data.groups.map((g) => [g.key, g.number]));
+  if (!state.groupNumbers.has(state.selectedGroup)) state.selectedGroup = null; // Group merged or gone
+
   const shownNodes = data.nodes.filter((n) => n.role !== "hub" || state.showHubs);
   const shownIds = new Set(shownNodes.map((n) => n.id));
   const links = data.links
@@ -148,6 +161,7 @@ function render() {
 
   Graph.graphData({ nodes, links });
   renderStats(data.stats);
+  renderGroups(data.groups);
   renderShared(data.shared);
 }
 
@@ -156,9 +170,11 @@ function render() {
 function renderStats(stats) {
   const items = [
     ["Wallets mapped", `${stats.traced} / ${stats.wallets}`],
+    ["Linked groups", stats.groups],
     ["Shared addresses", stats.shared],
     ["Money flows", stats.links],
     ["Partial histories", stats.partial],
+    ["Services", stats.hubs],
   ];
   const list = document.getElementById("stats");
   list.replaceChildren(...items.map(([label, value]) => {
@@ -215,16 +231,53 @@ function focusNode(id) {
   Graph.cameraPosition({ x: node.x * ratio, y: node.y * ratio, z: node.z * ratio }, node, 1200);
 }
 
+function emptyRow(body) {
+  const row = document.createElement("tr");
+  const cell = document.createElement("td");
+  cell.colSpan = 3;
+  cell.className = "empty";
+  cell.textContent = "None yet";
+  row.append(cell);
+  body.replaceChildren(row);
+}
+
+function selectGroup(key) {
+  state.selectedGroup = state.selectedGroup === key ? null : key; // A second click clears it
+  refreshColors();
+  renderGroups(state.data.groups);
+  if (state.selectedGroup !== null) Graph.zoomToFit(800, 60, (n) => n.group === key);
+}
+
+function renderGroups(groups) {
+  const body = document.getElementById("groups");
+  document.getElementById("show-all").hidden = state.selectedGroup === null;
+  if (!groups.length) {
+    emptyRow(body);
+    return;
+  }
+  body.replaceChildren(...groups.map((g) => {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `#${g.number}`;
+    button.title = `Highlight group #${g.number}: ${g.wallets.map(short).join(", ")}`;
+    button.setAttribute("aria-pressed", String(g.key === state.selectedGroup));
+    button.addEventListener("click", () => selectGroup(g.key));
+    name.append(button);
+    const count = document.createElement("td");
+    count.textContent = g.wallets.length;
+    const bet = document.createElement("td");
+    bet.textContent = usd.format(g.buy_usdc);
+    row.append(name, count, bet);
+    return row;
+  }));
+}
+
 function renderShared(shared) {
   const body = document.getElementById("shared");
   if (!shared.length) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 3;
-    cell.className = "empty";
-    cell.textContent = "None yet";
-    row.append(cell);
-    body.replaceChildren(row);
+    emptyRow(body);
     return;
   }
   body.replaceChildren(...shared.map((s) => {
@@ -297,9 +350,12 @@ marketSelect.addEventListener("change", () => {
   state.version = null;
   state.positions.clear();
   state.fitPending = true;
+  state.selectedGroup = null;
   history.replaceState(null, "", `?token_id=${encodeURIComponent(state.tokenId)}`);
   refresh();
 });
+
+document.getElementById("show-all").addEventListener("click", () => selectGroup(state.selectedGroup));
 
 applyTheme();
 refresh();
