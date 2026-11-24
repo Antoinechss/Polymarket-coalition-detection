@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Funding Map</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.2/dist/3d-force-graph.min.js"
+          integrity="sha384-GBG/VW3/k9nOKHgDlgS2DFk3HDPeNndiVa5280Guy62u3QEpZQPuAuB4POI5giZN"
+          crossorigin="anonymous"></script>
+</head>
+<body>
+  <header class="bar">
+    <h1>Funding map</h1>
+    <label class="market">
+      <span>Market</span>
+      <select id="market"></select>
+    </label>
+    <span id="status" class="status" role="status"></span>
+  </header>
+
+  <main class="layout">
+    <aside class="panel">
+      <dl id="stats" class="stats"></dl>
+
+      <section>
+        <h2>Addresses</h2>
+        <ul id="node-legend" class="legend"></ul>
+      </section>
+
+      <section>
+        <h2>Money flows</h2>
+        <ul id="link-legend" class="legend"></ul>
+      </section>
+
+      <p class="hint">Sphere size shows the money bet on this outcome. Hover for details. Click an address or a flow to open it in the block explorer.</p>
+
+      <section>
+        <h2>Shared addresses</h2>
+        <p class="hint">Linked to 2 or more mapped wallets. Something to check, not proof.</p>
+        <table class="shared">
+          <thead><tr><th scope="col">Address</th><th scope="col">Funds</th><th scope="col">Receives</th></tr></thead>
+          <tbody id="shared"></tbody>
+        </table>
+      </section>
+    </aside>
+
+    <div id="graph" class="graph" aria-label="3D funding graph"></div>
+  </main>
+
+  <script src="graph.js"></script>
+</body>
+</html>

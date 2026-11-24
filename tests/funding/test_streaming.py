@@ -24,7 +24,7 @@ def features(maker, first_buy_ts, price, buy_usdc=1000.0, sold=0.0):
 
 
 def job(last_buy_ts=200):
-    return {"token_id": TOKEN, "wallet": WALLET, "rank": 1, "score": 0.0, "buy_usdc": 1000.0,
+    return {"token_id": TOKEN, "wallet": WALLET, "rank": 1, "buy_usdc": 1000.0,
             "avg_buy_price": 0.1, "first_buy_ts": 100, "last_buy_ts": last_buy_ts}
 
 
@@ -50,21 +50,22 @@ def database(tmp_path, monkeypatch):
     store.init_db()
 
 
-def test_biggest_potential_profit_ranks_first():
-    rows = [features("small_upside", 100, 0.9), features("middle", 200, 0.5), features("big_upside", 300, 0.1)]
-    assert [r["maker"] for r in wallet_picker.rank_market(rows)] == ["big_upside", "middle", "small_upside"]
+def test_largest_position_is_mapped_first():
+    rows = [features("small", 100, 0.1, buy_usdc=600.0), features("large", 300, 0.9, buy_usdc=9000.0),
+            features("middle", 200, 0.5, buy_usdc=2000.0)]
+    assert [r["maker"] for r in wallet_picker.rank_market(rows)] == ["large", "middle", "small"]
 
 
-def test_holder_ranks_above_wallet_that_sold_most_of_its_shares():
-    holder = features("holder", 200, 0.5)                    # 2,000 shares, keeps them all
-    flipper = features("flipper", 100, 0.05, sold=18_000.0)  # 20,000 shares, keeps 2,000
-    assert holder["potential_profit"] == flipper["potential_profit"]
-    assert [r["maker"] for r in wallet_picker.rank_market([flipper, holder])] == ["holder", "flipper"]
-
-
-def test_wallet_that_exited_is_not_picked():
+def test_wallet_that_exited_is_still_mapped():
     rows = [features("exited", 100, 0.1, sold=10_000.0), features("holder", 200, 0.5)]
-    assert [r["maker"] for r in wallet_picker.rank_market(rows)] == ["holder"]
+    assert {r["maker"] for r in wallet_picker.rank_market(rows)} == {"exited", "holder"}
+
+
+def test_largest_position_goes_first_across_markets():
+    small = {**features("small", 1, 0.1, buy_usdc=600.0), "token_id": "1"}
+    large = {**features("large", 1, 0.1, buy_usdc=9000.0), "token_id": "2"}
+    latest = {"1": {"small": small}, "2": {"large": large}}
+    assert [job["wallet"] for job in wallet_picker.pick(latest, {}, now=10_000)] == ["large", "small"]
 
 
 def test_small_bets_and_old_rows_are_not_picked():
@@ -73,9 +74,9 @@ def test_small_bets_and_old_rows_are_not_picked():
     assert [r["maker"] for r in wallet_picker.rank_market(rows)] == ["real"]
 
 
-def test_only_top_k_wallets_are_kept():
+def test_every_meaningful_position_is_kept():
     rows = [features(f"w{i}", i, 0.1 + i / 100) for i in range(30)]
-    assert len(wallet_picker.rank_market(rows, top_k=5)) == 5
+    assert len(wallet_picker.rank_market(rows)) == 30
 
 
 def test_picker_does_not_resend_too_soon():
@@ -134,6 +135,10 @@ def test_service_traces_once_then_again_after_a_new_bet(database, monkeypatch):
 
     assert resolver_service.process(job(200), producer) is True
     assert resolver_service.process(job(200), producer) is False
+    assert resolver_service.process(job(300), producer) is False  # New bet, but traced moments ago
+
+    later = time.time() + store.MIN_RETRACE_AGE + 1
+    monkeypatch.setattr(store.time, "time", lambda: later)
     assert resolver_service.process(job(300), producer) is True
     assert calls == [200, 300]
     assert all(topic == "funding-edges" for topic, _ in producer.sent)

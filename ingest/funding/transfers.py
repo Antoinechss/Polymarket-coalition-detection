@@ -51,6 +51,13 @@ class BudgetExceeded(RuntimeError):
     """The funding graph has used its Alchemy budget for this month."""
 
 
+def units_spent() -> int:
+    """Alchemy units the funding graph has used this month."""
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    usage = json.loads(USAGE_PATH.read_text()) if USAGE_PATH.exists() else {}
+    return usage.get(month, 0)
+
+
 def _spend(method: str) -> None:
     """Counts a call's units, and refuses it once the monthly budget is used.
 

@@ -32,11 +32,13 @@ LOOKALIKE_START = 3        # Characters compared after "0x"
 LOOKALIKE_END = 4          # Characters compared at the end
 
 # Addresses we know are infrastructure. Polymarket's come from its official
-# contracts page, except the two marked "legacy" which it no longer lists.
+# contracts page, except those marked "legacy" which it no longer lists. The
+# legacy CTF Exchange is listed in github.com/Polymarket/ctf-exchange.
 _KNOWN = {
     "0xf70da97812cb96acdf810712aa562db8dfa3dbef": ("relay", "Relay: Solver"),
     "0x4cd00e387622c35bddb9b4c962c136462338bc31": ("relay", "Relay: Depository"),
 
+    "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E": ("polymarket", "Polymarket: CTF Exchange (legacy)"),
     "0xC5d563A36AE78145C45a50134d48A1215220f80a": ("polymarket", "Polymarket: Neg Risk Exchange (legacy)"),
     "0x3A3BD7bb9528E159577F7C2e685CC81A765002E2": ("polymarket", "Polymarket: Wrapped Collateral (legacy)"),
     "0xE111180000d2663C0091e4f400237545B87B996B": ("polymarket", "Polymarket: CTF Exchange"),

@@ -18,7 +18,8 @@ from pathlib import Path
 import duckdb
 
 DB_PATH = Path(__file__).parent / "state" / "funding.duckdb"
-RESOLVE_TTL = 6 * 3600  # Trace a wallet again after 6h, to catch new cash-outs
+RESOLVE_TTL = 7 * 86400     # Trace a wallet again after 7 days, to catch new cash-outs
+MIN_RETRACE_AGE = 6 * 3600  # A new bet triggers a new trace, at most once every 6h
 LOCK_RETRIES = 50
 LOCK_WAIT = 0.2         # Seconds between attempts when another process holds the file
 
@@ -31,7 +32,6 @@ CREATE TABLE IF NOT EXISTS market_wallets (
     first_buy_ts BIGINT,
     last_buy_ts BIGINT,
     market_rank INTEGER,
-    score DOUBLE,
     resolved_at DOUBLE,
     resolved_last_buy_ts BIGINT,
     warnings VARCHAR,
@@ -82,17 +82,16 @@ def save_market_wallet(job: dict) -> None:
     with connection() as con:
         con.execute("""
             INSERT INTO market_wallets
-                (token_id, wallet, buy_usdc, avg_buy_price, first_buy_ts, last_buy_ts, market_rank, score)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (token_id, wallet, buy_usdc, avg_buy_price, first_buy_ts, last_buy_ts, market_rank)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (token_id, wallet) DO UPDATE SET
                 buy_usdc = EXCLUDED.buy_usdc,
                 avg_buy_price = EXCLUDED.avg_buy_price,
                 first_buy_ts = EXCLUDED.first_buy_ts,
                 last_buy_ts = EXCLUDED.last_buy_ts,
-                market_rank = EXCLUDED.market_rank,
-                score = EXCLUDED.score
+                market_rank = EXCLUDED.market_rank
         """, [job["token_id"], job["wallet"], job["buy_usdc"], job["avg_buy_price"],
-              job["first_buy_ts"], job["last_buy_ts"], job["rank"], job["score"]])
+              job["first_buy_ts"], job["last_buy_ts"], job["rank"]])
 
 
 def needs_resolving(token_id: str, wallet: str, last_buy_ts: int) -> bool:
@@ -111,7 +110,8 @@ def needs_resolving(token_id: str, wallet: str, last_buy_ts: int) -> bool:
     if row is None or row[0] is None:
         return True
     resolved_at, resolved_last_buy = row
-    return time.time() - resolved_at >= RESOLVE_TTL or last_buy_ts > resolved_last_buy
+    age = time.time() - resolved_at
+    return age >= RESOLVE_TTL or (last_buy_ts > resolved_last_buy and age >= MIN_RETRACE_AGE)
 
 
 def with_edge_ids(token_id: str, wallet: str, edges: list[dict]) -> list[dict]:
@@ -171,6 +171,34 @@ def shared_funders(limit: int = 10) -> list[tuple]:
             ORDER BY wallets DESC, usd DESC
             LIMIT ?
         """, [limit]).fetchall()
+
+
+def _as_dicts(cursor) -> list[dict]:
+    columns = [column[0] for column in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def market_summaries() -> list[dict]:
+    """One row per mapped market outcome, for the graph's market list."""
+    if not DB_PATH.exists():
+        return []
+    with connection(read_only=True) as con:
+        return _as_dicts(con.execute("""
+            SELECT token_id, COUNT(*) AS wallets, COUNT(resolved_at) AS traced, SUM(buy_usdc) AS buy_usdc
+            FROM market_wallets
+            GROUP BY token_id
+            ORDER BY buy_usdc DESC
+        """))
+
+
+def market_rows(token_id: str) -> tuple[list[dict], list[dict]]:
+    """A market's wallets and funding edges, as stored."""
+    if not DB_PATH.exists():
+        return [], []
+    with connection(read_only=True) as con:
+        wallets = _as_dicts(con.execute("SELECT * FROM market_wallets WHERE token_id = ?", [token_id]))
+        edges = _as_dicts(con.execute("SELECT * FROM edges WHERE token_id = ?", [token_id]))
+    return wallets, edges
 
 
 if __name__ == "__main__":

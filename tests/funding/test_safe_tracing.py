@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from ingest.funding import resolver, resolver_service, store, transfers
+from ingest.funding import hubs, resolver, resolver_service, store, transfers
 
 WALLET = "0x" + "a" * 40
 BUSY = "0x" + "b" * 40
@@ -99,6 +99,13 @@ def test_units_are_counted(chain):
     assert sum(json.loads(transfers.USAGE_PATH.read_text()).values()) == 120
 
 
+def test_legacy_polymarket_exchange_is_never_a_funder():
+    # Found in the Axiom backfill: it paid only 103 addresses in its last 1,000
+    # transfers, so the activity rule alone did not catch it
+    info = hubs.hub_info("0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E")
+    assert info["category"] in resolver.SKIPPED_CATEGORIES
+
+
 def test_only_the_largest_funders_are_followed(monkeypatch):
     monkeypatch.setattr(resolver, "hub_info", lambda address, chain="polygon": None)
     money = {(f"0x{i}", "polygon"): 10.0 for i in range(9)}
@@ -142,7 +149,7 @@ def test_budget_stop_leaves_the_wallet_unresolved(tmp_path, monkeypatch):
     def no_budget(wallet, first, last):
         raise transfers.BudgetExceeded("done")
     monkeypatch.setattr(resolver_service, "resolve_wallet", no_budget)
-    job = {"token_id": "1", "wallet": WALLET, "rank": 1, "score": 0.5, "buy_usdc": 1000.0, "avg_buy_price": 0.1,
+    job = {"token_id": "1", "wallet": WALLET, "rank": 1, "buy_usdc": 1000.0, "avg_buy_price": 0.1,
            "first_buy_ts": 100, "last_buy_ts": 200}
 
     with pytest.raises(transfers.BudgetExceeded):
