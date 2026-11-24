@@ -38,6 +38,7 @@ COMPUTE_UNITS = {            # From Alchemy's compute unit cost table
     "eth_blockNumber": 10,
     "eth_getBlockByNumber": 20,
     "eth_getTransactionCount": 20,
+    "eth_getTransactionReceipt": 20,
 }
 
 _block_of_hour = {}  # (chain, hour) → block, so we search each hour only once
