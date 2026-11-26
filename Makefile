@@ -9,14 +9,9 @@ docker start kafka
 polymarket-coalition-venv/bin/python -m ingest.fills_producer             # chain → polygon-orders
 polymarket-coalition-venv/bin/python -m anomaly_detection.spark_features   # polygon-orders → features
 polymarket-coalition-venv/bin/python -m anomaly_detection.anomaly_scorer   # features → flagged wallets
-polymarket-coalition-venv/bin/python -m ingest.funding.wallet_picker       # features → wallets-to-resolve
-polymarket-coalition-venv/bin/python -m ingest.funding.resolver_service    # wallets-to-resolve → funding-edges + DuckDB
-polymarket-coalition-venv/bin/python -m ingest.funding.store               # summary of the funding database
-polymarket-coalition-venv/bin/python -m uvicorn front.graph.app:app --port 8000   # 3D funding map → http://127.0.0.1:8000
 
-# --- Fill the funding map with the past Axiom market (safe to stop and re-run)
-polymarket-coalition-venv/bin/python -m analysis.fetch_market_trades      # complete fills → analysis/data/axiom_trades_full.csv
-polymarket-coalition-venv/bin/python -m analysis.backfill_market          # trace its wallets, largest bets first
+# --- Taker-maker pairs of one past market (free Data API, cached in analysis/data/fills/)
+polymarket-coalition-venv/bin/python -m ingest.market_fills CONDITION_ID
 
 # --- Check topics 
 # fills 
